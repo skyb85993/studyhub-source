@@ -194,13 +194,16 @@ try {
     await app.close();
     app = await launch();
     page = await app.firstWindow({ timeout: 60_000 });
-    await page.waitForFunction(
-      async () => (await window.studyhub?.updates.getStatus())?.state === 'available',
-      undefined,
-      { timeout: 60_000 },
-    );
-    const discovered = await page.evaluate(() => window.studyhub.updates.getStatus());
-    assert.equal(discovered.version, updateVersion);
+    await page.waitForFunction(() => Boolean(window.studyhub));
+    const discoveryDeadline = Date.now() + 60_000;
+    let discovered;
+    do {
+      discovered = await page.evaluate(() => window.studyhub.updates.getStatus());
+      if (['available', 'error', 'disabled', 'not-available'].includes(discovered.state)) break;
+      await delay(500);
+    } while (Date.now() < discoveryDeadline);
+    assert.equal(discovered.state, 'available', JSON.stringify(discovered));
+    assert.equal(discovered.version, updateVersion, JSON.stringify(discovered));
     console.log(
       `Discovered public GitHub release ${discovered.version} automatically on ${architecture}`,
     );
