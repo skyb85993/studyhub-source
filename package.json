@@ -1,6 +1,6 @@
 {
   "name": "studyhub",
-  "version": "1.0.0-rc.12",
+  "version": "1.0.0-rc.13",
   "private": true,
   "description": "Windows 11 ?ㅼ씠?곕툕 ARM64/x64 濡쒖뺄 ?쇱뒪???숈뒿 ?덈툕 (Phase 1 ??????媛쒕컻 以?",
   "main": "./out/main/index.js",
