@@ -107,35 +107,30 @@ check(0.1.0) → {"state":"not-available","message":"현재 최신 버전입니�
 
 공개 소스 저장소 `skyb85993/studyhub-source`에서 소스와 빌드 워크플로를 관리한다. 공개 배포 저장소 `skyb85993/studyhub-releases`에는 설치 파일, 블록맵, 메타데이터만 게시한다. 새 배포 저장소를 만들 때 README로 초기 커밋을 만들어 둔다. 앱은 배포 저장소의 공개 릴리스를 인증 없이 조회하고, 선택한 채널에서 현재 PC에 맞는 설치 파일이 있는 최신 버전의 태그를 사용한다.
 
-#### 소스 저장소에 직접 설정할 항목
+#### SignPath 연동
 
-**Settings → Secrets and variables → Actions**에서 아래 항목을 등록한다.
+SignPath Foundation의 승인을 받은 뒤 공개 소스 저장소를 GitHub.com Trusted Build System에 연결한다. SignPath 프로젝트에 [설치 파일 서명 설정](../.github/signpath/studyhub-installer.xml)을 등록하고 릴리스 서명 정책을 선택한다. 이 설정은 Actions가 올린 ZIP에서 지정한 ARM64 또는 x64 NSIS 설치 파일의 제품명과 버전을 확인한 후 Authenticode로 서명한다.
+
+공개 소스 저장소의 **Settings → Secrets and variables → Actions**에 값을 등록한다.
 
 | 종류 | 이름 | 값 |
-|---|---|---|
+| --- | --- | --- |
 | Variable | `STUDYHUB_RELEASE_REPOSITORY` | 공개 배포 저장소의 `owner/repo` |
-| Variable | `STUDYHUB_WINDOWS_PUBLISHER` | Windows 코드 서명 인증서와 정확히 일치하는 게시자 이름 |
-| Secret | `STUDYHUB_RELEASE_TOKEN` | 공개 배포 저장소 하나에만 접근하는 fine-grained PAT. 해당 저장소의 Repository permissions → Contents를 Read and write로 설정 |
-| Secret | `STUDYHUB_WIN_CSC_LINK` | CI에서 사용할 수 있는 코드 서명용 `.pfx` 또는 `.p12` 파일을 Base64로 변환한 값 |
-| Secret | `STUDYHUB_WIN_CSC_KEY_PASSWORD` | 위 인증서 파일의 내보내기 암호 |
+| Variable | `STUDYHUB_WINDOWS_PUBLISHER` | 실제 서명 인증서와 일치하는 게시자 이름 |
+| Variable | `SIGNPATH_ORGANIZATION_ID` | SignPath 조직 ID |
+| Variable | `SIGNPATH_PROJECT_SLUG` | SignPath 프로젝트 slug |
+| Variable | `SIGNPATH_SIGNING_POLICY_SLUG` | 담당자 승인이 필요한 릴리스 서명 정책의 slug |
+| Variable | `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` | 위 XML을 등록한 구성의 slug |
+| Secret | `SIGNPATH_API_TOKEN` | 지정한 서명 정책에 요청을 제출할 수 있는 SignPath API 토큰 |
+| Secret | `STUDYHUB_RELEASE_TOKEN` | 별도 공개 배포 저장소의 Contents 읽기·쓰기에만 접근하는 fine-grained PAT. 릴리스 초안을 만드는 경우 필요 |
 
-로그인과 Google 서비스 연동도 포함하려면 공개 설정만 변수로 등록한다. `STUDYHUB_SUPABASE_URL`, `STUDYHUB_SUPABASE_PUBLISHABLE_KEY`(Publishable 또는 기존 anon), `STUDYHUB_GOOGLE_CLIENT_ID`(데스크톱 OAuth ID) 세 값을 함께 설정한다. 서비스 역할 키, OAuth Client Secret, 사용자 토큰은 배포 파일에 포함하면 안 된다.
+Google 연결과 계정 로그인을 포함하는 설치본에는 `STUDYHUB_SUPABASE_URL`, `STUDYHUB_SUPABASE_PUBLISHABLE_KEY`, `STUDYHUB_GOOGLE_CLIENT_ID` 공개 설정을 함께 등록한다.
 
-Windows에서 인증서의 게시자 이름은 서명된 시험 파일을 우클릭해 **속성 → 디지털 서명**에서 확인할 수 있다. 인증서 파일을 GitHub Secret으로 등록할 때만 다음 PowerShell 명령으로 Base64 값을 클립보드에 복사한다. 경로는 실제 인증서 파일의 경로로 바꾼다.
+#### 비공개 리허설과 공개 업데이트 확인
 
-```powershell
-$certificatePath = (Resolve-Path -LiteralPath 'C:\secure\StudyHub-signing.pfx').Path
-Set-Clipboard -Value ([Convert]::ToBase64String([IO.File]::ReadAllBytes($certificatePath)))
-```
-
-워크플로의 현재 서명 설정은 CI에서 사용할 수 있는 PFX/P12 방식이다. 내보내기가 불가능한 USB 토큰, HSM, 클라우드 서명은 발급사나 서비스에 맞는 별도 서명 설정이 필요하다. 자체 서명은 공개 설치본용 Windows 신뢰 서명을 대체하지 않는다.
-
-#### 첫 설치와 실제 업데이트 확인
-
-1. 소스 저장소에 이 변경을 반영한 뒤 **Actions → Package (Windows ARM64/x64) → Run workflow**를 연다. `channel: beta`, `prepare_update_feed: true`, `create_release_draft: true`로 실행한다. 초안 없이 빌드만 하려면 마지막 옵션을 끈다.
-2. 배포 저장소 **Releases**에서 `v1.0.0-rc.11` 초안에 ARM64·x64 설치 파일과 두 블록맵, 두 메타데이터가 모두 있는지 확인하고 **Publish release**를 누른다. 초안은 설치된 앱에서 조회할 수 없다.
-3. **rc.10에 피드 정보가 없으므로** 처음 한 번은 rc.11의 서명된 설치 파일로 직접 업그레이드한다. 앱의 **설정 → 업데이트 → 베타**를 선택한다.
-4. 소스 버전을 `1.0.0-rc.12`로 올리고 같은 절차로 `v1.0.0-rc.12`를 게시한다. rc.11의 **업데이트 확인 → 다운로드 → 재시작하여 설치**를 실행하고 정보 화면에 rc.12가 표시되는지 확인한다. ARM64와 네이티브 x64에서 각각 확인한다.
+1. 비공개 소스 저장소에서 **Windows update rehearsal**을 실행한다. Windows ARM64와 x64 실행기에서 임시 인증서로 설치본을 서명하여 루프백 피드의 다운그레이드, 파일 변조, 다른 게시자 거부와 실제 NSIS 업그레이드를 확인한다. 테스트는 GitHub-hosted 가상 머신에서 실행한다.
+2. SignPath 연결 후 공개 소스 저장소에서 **Package (Windows ARM64/x64)**를 `channel: beta`, `prepare_update_feed: true`로 실행한다. SignPath에서 서명을 승인하면 Actions가 최종 설치 파일의 게시자, Authenticode, 제품명과 버전을 검사하고, SHA-512와 블록맵을 다시 생성한다. `create_release_draft: true`일 때 배포 저장소에는 초안이 생성된다.
+3. 공개가 승인된 뒤 첫 서명 베타와 그 다음 서명 베타를 게시한다. 첫 서명 베타를 ARM64와 x64에 각각 직접 설치하고 **설정 → 업데이트 → 베타 → 업데이트 확인 → 다운로드 → 재시작하여 설치**를 실행한다. 다음 버전으로 변경되고 이용자 데이터가 유지되는지 확인한다. 기존 피드 없는 설치본은 첫 서명 베타를 한 번 직접 설치해야 한다.
 
 | 채널 | 태그 규칙 | x64 메타데이터 | ARM64 메타데이터 |
 |---|---|---|---|

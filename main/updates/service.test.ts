@@ -14,6 +14,7 @@ type MockUpdater = {
   checkForUpdates: ReturnType<typeof vi.fn>;
   downloadUpdate: ReturnType<typeof vi.fn>;
   setFeedURL: ReturnType<typeof vi.fn>;
+  quitAndInstall: ReturnType<typeof vi.fn>;
   emit: (event: string, payload: unknown) => boolean;
 };
 
@@ -30,6 +31,7 @@ vi.mock('electron-updater', async () => {
     checkForUpdates = vi.fn().mockResolvedValue({});
     downloadUpdate = vi.fn().mockResolvedValue([]);
     setFeedURL = vi.fn();
+    quitAndInstall = vi.fn();
     constructor() {
       super();
       mock.updater = this;
@@ -174,6 +176,22 @@ describe('update service', () => {
     expect((await service.download()).state).toBe('downloaded');
     expect((await service.check()).state).toBe('downloaded');
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+  });
+
+  it('installs silently and restarts only after the user requests installation of a downloaded update', async () => {
+    const { service } = createService();
+    const updater = mock.updater!;
+    await service.install();
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    updater.checkForUpdates.mockImplementation(async () => {
+      updater.emit('update-available', availableInstaller(process.arch));
+      return {};
+    });
+    await service.check();
+    await service.download();
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    await service.install();
+    expect(updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(true, true);
   });
 
   it('does not accept a remote URL from the isolated loopback test override', async () => {

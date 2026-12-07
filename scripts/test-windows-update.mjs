@@ -1,0 +1,237 @@
+import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { URL } from 'node:url';
+import { _electron as electron } from 'playwright-core';
+
+assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
+const require = createRequire(import.meta.url);
+const { load, dump } = createRequire(require.resolve('electron-updater'))('js-yaml');
+const { extractFile, uncache } = await import('@electron/asar');
+const [sandbox, baseVersion, updateVersion, architecture] = process.argv.slice(2);
+assert.equal(process.arch, architecture);
+const program = join(sandbox, 'installed', 'StudyHub.exe');
+const asar = join(sandbox, 'installed', 'resources', 'app.asar');
+assert.equal(
+  JSON.parse(extractFile(asar, join('node_modules', 'electron-updater', 'package.json')).toString())
+    .name,
+  'electron-updater',
+);
+const manifestName = architecture === 'arm64' ? 'beta-arm64.yml' : 'beta.yml';
+const installerName = (version) => `StudyHub-Setup-${version}-${architecture}.exe`;
+const updateInstaller = installerName(updateVersion);
+const correctMeta = load(await readFile(join('dist', manifestName), 'utf8'));
+const wrongFile = join(sandbox, 'wrong-publisher.exe');
+const wrongMeta = { ...correctMeta, files: [{ ...correctMeta.files[0] }] };
+const digest = createHash('sha512');
+for await (const chunk of createReadStream(wrongFile)) digest.update(chunk);
+wrongMeta.files[0].sha512 = digest.digest('base64');
+wrongMeta.files[0].size = (await stat(wrongFile)).size;
+wrongMeta.sha512 = wrongMeta.files[0].sha512;
+
+const downgrade = '89.0.0-rc.1';
+const olderMeta = {
+  ...correctMeta,
+  version: downgrade,
+  files: [
+    {
+      ...correctMeta.files[0],
+      url: installerName(downgrade),
+    },
+  ],
+};
+const requests = new Set();
+const servedVersions = new Map([
+  [
+    `${installerName(baseVersion)}.blockmap`,
+    resolve('dist', `${installerName(baseVersion)}.blockmap`),
+  ],
+  [`${updateInstaller}.blockmap`, resolve('dist', `${updateInstaller}.blockmap`)],
+  [updateInstaller, resolve('dist', updateInstaller)],
+]);
+const stages = {
+  older: olderMeta,
+  tampered: correctMeta,
+  'wrong-publisher': wrongMeta,
+  valid: correctMeta,
+};
+let stage = 'older';
+const server = createServer(async (request, response) => {
+  try {
+    const asset = new URL(request.url, 'http://127.0.0.1').pathname.slice(1);
+    requests.add(`${stage}:${asset}`);
+    if (asset === manifestName) {
+      response.end(dump(stages[stage]));
+      return;
+    }
+    if (asset === updateInstaller && stage === 'tampered') {
+      response.end('tampered installer');
+      return;
+    }
+    const path =
+      stage === 'wrong-publisher'
+        ? asset === updateInstaller
+          ? wrongFile
+          : undefined
+        : servedVersions.get(asset);
+    if (!path) {
+      response.writeHead(404).end();
+      return;
+    }
+    const { size } = await stat(path);
+    const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? '');
+    const start = range ? Number(range[1]) : 0;
+    const end = range ? Number(range[2]) : size - 1;
+    if (start > end || end >= size) {
+      response.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();
+      return;
+    }
+    response.writeHead(range ? 206 : 200, {
+      'Content-Length': end - start + 1,
+      'Accept-Ranges': 'bytes',
+      ...(range ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+    });
+    const stream = createReadStream(path, { start, end });
+    response.on('close', () => stream.destroy());
+    stream.on('error', (error) => response.destroy(error));
+    stream.pipe(response);
+  } catch {
+    response.destroy();
+  }
+});
+await new Promise((done, reject) => {
+  server.once('error', reject);
+  server.listen(0, '127.0.0.1', done);
+});
+const env = {
+  ...process.env,
+  STUDYHUB_DEBUG: '1',
+  STUDYHUB_USER_DATA_DIR: join(sandbox, 'profile'),
+  STUDYHUB_TEST_UPDATE_FEED: `http://127.0.0.1:${server.address().port}/`,
+};
+const launch = async () => {
+  const app = await electron.launch({
+    executablePath: program,
+    cwd: sandbox,
+    env,
+    timeout: 60_000,
+  });
+  app
+    .process()
+    .stderr?.setEncoding('utf8')
+    .on('data', (chunk) => {
+      for (const line of chunk.split('\n')) {
+        if (line.includes('UPDATE_ERROR') || line.includes('UPDATE_INIT_FAILED'))
+          console.log(line.trim());
+      }
+    });
+  return app;
+};
+let app;
+try {
+  app = await launch();
+  let page = await app.firstWindow({ timeout: 60_000 });
+  await page.waitForFunction(() => Boolean(window.studyhub));
+  const originalPid = await app.evaluate(() => process.pid);
+  const initial = await page.evaluate(() => window.studyhub.appGetInfo());
+  assert.equal(initial.appVersion, baseVersion);
+  assert.equal(initial.arch, architecture);
+  await page.evaluate(async () => {
+    await window.studyhub.settings.set('autoUpdateEnabled', false);
+    await window.studyhub.settings.set('updateChannel', 'beta');
+    await window.studyhub.settings.set('theme', 'dark');
+  });
+  const note = await page.evaluate(() =>
+    window.studyhub.learn.createNote({
+      title: 'Update rehearsal note',
+      contentMd: 'Preserve this study data',
+    }),
+  );
+  assert.ok(note.id);
+  const check = () => page.evaluate(() => window.studyhub.updates.check());
+  const download = () => page.evaluate(() => window.studyhub.updates.download());
+  assert.equal((await check()).state, 'not-available');
+  for (const badStage of ['tampered', 'wrong-publisher']) {
+    stage = badStage;
+    const candidate = await check();
+    assert.equal(candidate.state, 'available', JSON.stringify(candidate));
+    const rejected = await download();
+    assert.equal(rejected.state, 'error', JSON.stringify(rejected));
+    assert.ok(requests.has(`${stage}:${updateInstaller}`));
+    console.log(`Rejected ${stage} installer on ${architecture}`);
+  }
+
+  stage = 'valid';
+  assert.equal((await check()).version, updateVersion);
+  const downloaded = await download();
+  assert.equal(downloaded.state, 'downloaded', JSON.stringify(downloaded));
+  assert.ok(requests.has(`valid:${manifestName}`));
+  try {
+    await page.evaluate(() => window.studyhub.updates.install());
+  } catch (error) {
+    if (!/closed|destroyed/i.test(String(error))) throw error;
+  }
+  const stopAt = Date.now() + 120_000;
+  let installed;
+  while (Date.now() < stopAt) {
+    try {
+      uncache(asar);
+      installed = JSON.parse(extractFile(asar, 'package.json').toString()).version;
+      if (installed === updateVersion) break;
+    } catch (error) {
+      if (!['ENOENT', 'EBUSY', 'EPERM'].includes(error.code)) throw error;
+    }
+    await delay(1000);
+  }
+  assert.equal(installed, updateVersion, 'NSIS must replace the installed app');
+  execFileSync(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      [
+        '$deadline = [DateTime]::UtcNow.AddSeconds(30);',
+        'do {',
+        '  $restarted = Get-Process -Name StudyHub -ErrorAction SilentlyContinue |',
+        '    Where-Object { $_.Path -eq $env:STUDYHUB_REHEARSAL_EXE -and $_.Id -ne $env:STUDYHUB_OLD_PID };',
+        '  if ($restarted) { $restarted | Stop-Process -ErrorAction Stop; exit 0 };',
+        '  Start-Sleep -Milliseconds 500;',
+        '} while ([DateTime]::UtcNow -lt $deadline);',
+        "throw 'The installer did not relaunch StudyHub after the update.'",
+      ].join(' '),
+    ],
+    {
+      timeout: 40_000,
+      env: { ...env, STUDYHUB_REHEARSAL_EXE: program, STUDYHUB_OLD_PID: String(originalPid) },
+    },
+  );
+  app = await launch();
+  page = await app.firstWindow({ timeout: 60_000 });
+  await page.waitForFunction(() => Boolean(window.studyhub));
+  const info = await page.evaluate(() => window.studyhub.appGetInfo());
+  assert.equal(info.appVersion, updateVersion);
+  assert.equal(info.arch, architecture);
+  const settings = await page.evaluate(() => window.studyhub.settings.getAll());
+  assert.equal(settings.theme, 'dark');
+  assert.equal(settings.updateChannel, 'beta');
+  const notes = await page.evaluate(() => window.studyhub.learn.listNotes());
+  assert.ok(
+    notes.items.some(
+      (item) => item.id === note.id && item.contentMd === 'Preserve this study data',
+    ),
+  );
+  console.log(
+    `PASS ${architecture}: downgrade, tampered hash, wrong signer, NSIS upgrade, automatic relaunch and study data persistence`,
+  );
+} finally {
+  server.closeAllConnections();
+  server.close();
+  if (app) await app.close();
+}

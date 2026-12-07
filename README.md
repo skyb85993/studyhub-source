@@ -6,6 +6,8 @@ StudyHub는 Windows 11 ARM64와 x64용 로컬 학습 앱입니다. 파일을 검
 
 Windows 설치 파일을 배포하는 곳은 [GitHub Releases](https://github.com/skyb85993/studyhub-releases/releases)입니다.
 
+[Code signing policy](docs/CODE_SIGNING_POLICY.md) · [개인정보 처리 안내](docs/PRIVACY_KO.md)
+
 ## 로컬 개발
 
 Windows 11에서 Git과 Node.js 24를 준비한 뒤 실행합니다.

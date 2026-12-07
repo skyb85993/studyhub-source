@@ -1,0 +1,49 @@
+name: Windows update rehearsal
+
+on:
+  push:
+    branches: ['update-rehearsal/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    if: github.event.repository.private
+    name: Update (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2025 }
+          - { arch: arm64, runner: windows-11-arm }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+          architecture: ${{ matrix.arch }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Trust temporary signing certificates
+        shell: pwsh
+        timeout-minutes: 2
+        run: ./scripts/test-windows-update.ps1 -Architecture ${{ matrix.arch }} -Phase Initialize
+      - name: Package and test-sign the base version
+        shell: pwsh
+        timeout-minutes: 12
+        run: ./scripts/test-windows-update.ps1 -Architecture ${{ matrix.arch }} -Phase Base
+      - name: Package and test-sign the update
+        shell: pwsh
+        timeout-minutes: 12
+        run: ./scripts/test-windows-update.ps1 -Architecture ${{ matrix.arch }} -Phase Update
+      - name: Install the base and exercise the actual updater
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./scripts/test-windows-update.ps1 -Architecture ${{ matrix.arch }} -Phase Verify

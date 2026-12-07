@@ -1,0 +1,11 @@
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+    <parameter name="architecture" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="StudyHub-Setup-${version}-${architecture}.exe" product-name="StudyHub" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

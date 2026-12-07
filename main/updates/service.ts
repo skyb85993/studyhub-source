@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { NsisUpdater, type UpdateInfo } from 'electron-updater';
 import type { UpdateStatus } from '../../shared/ipc';
 import { findGitHubRelease, readGitHubReleaseFeed } from './github-release';
+import { verifyWindowsInstaller } from './windows-signature';
 
 export type UpdatePrefs = { autoUpdateEnabled: boolean; updateChannel: string; updateCheckOnStartup: boolean };
 export type UpdateServiceDeps = {
@@ -73,11 +74,14 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
     try {
       githubFeed = packagedFeed && !testFeed ? readGitHubReleaseFeed(configPath) : null;
       updater = new NsisUpdater();
+      if (packagedFeed) updater.verifyUpdateCodeSignature = verifyWindowsInstaller;
+      updater.disableWebInstaller = true;
       updater.autoDownload = false;
       updater.autoInstallOnAppQuit = false;
       if (testFeed) {
-        updater.forceDevUpdateConfig = true; // 격리 E2E에서만 허용
-        updater.setFeedURL({ provider: 'generic', url: testFeed });
+        // A packaged rehearsal still verifies the publisher from resources/app-update.yml.
+        updater.forceDevUpdateConfig = !packagedFeed;
+        updater.setFeedURL({ provider: 'generic', url: testFeed, useMultipleRangeRequest: false });
       }
       updater.on('update-available', (info) => {
         if (checkedChannel === 'stable' && !/^\d+\.\d+\.\d+$/.test(info.version)) {
@@ -201,12 +205,12 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
         return status;
       }
       logger.info('UPDATE_INSTALL_REQUESTED', status.version ?? '');
-      u.quitAndInstall(false, true);
+      u.quitAndInstall(true, true);
       return status;
     },
     async restart() {
       if (!updater || status.state !== 'downloaded') throw new Error('설치할 업데이트가 없습니다.');
-      updater.quitAndInstall(false, true);
+      updater.quitAndInstall(true, true);
     },
     dispose() {
       if (startupTimer) clearTimeout(startupTimer);

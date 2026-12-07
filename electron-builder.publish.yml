@@ -9,7 +9,6 @@ publish:
   useMultipleRangeRequest: false
 
 win:
-  forceCodeSigning: true
+  # The workflow signs the completed NSIS installer with SignPath and checks Authenticode before finalizing.
+  forceCodeSigning: false
   verifyUpdateCodeSignature: true
-  signtoolOptions:
-    publisherName: ${env.STUDYHUB_WINDOWS_PUBLISHER}

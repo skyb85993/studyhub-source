@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -59,49 +60,66 @@ jobs:
       - name: Package offline NSIS (${{ matrix.arch }})
         if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.prepare_update_feed && !inputs.create_release_draft) }}
         run: npm run dist:win:${{ matrix.arch }}
-      - name: Package signed update assets (${{ matrix.arch }})
+      - name: Package installer for SignPath
+        id: unsigned
         if: ${{ github.event_name == 'workflow_dispatch' && (inputs.prepare_update_feed || inputs.create_release_draft) }}
         shell: pwsh
         env:
-          STUDYHUB_RELEASE_CHANNEL: ${{ inputs.channel }}
           STUDYHUB_RELEASE_REPOSITORY: ${{ vars.STUDYHUB_RELEASE_REPOSITORY }}
           STUDYHUB_WINDOWS_PUBLISHER: ${{ vars.STUDYHUB_WINDOWS_PUBLISHER }}
-          WIN_CSC_LINK: ${{ secrets.STUDYHUB_WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.STUDYHUB_WIN_CSC_KEY_PASSWORD }}
+          STUDYHUB_RELEASE_CHANNEL: ${{ inputs.channel }}
+          STUDYHUB_ARCHITECTURE: ${{ matrix.arch }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
         run: |
-          $releaseRepo = $env:STUDYHUB_RELEASE_REPOSITORY
-          if ($releaseRepo -notmatch '^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9_.-]+$' -or
-              $releaseRepo -match '/\.{1,2}$' -or $releaseRepo -eq $env:GITHUB_REPOSITORY) {
-            throw 'Set STUDYHUB_RELEASE_REPOSITORY to the separate public release repository in owner/repo form.'
+          if (!$env:SIGNPATH_ORGANIZATION_ID -or !$env:SIGNPATH_PROJECT_SLUG -or
+              !$env:SIGNPATH_SIGNING_POLICY_SLUG -or !$env:SIGNPATH_ARTIFACT_CONFIGURATION_SLUG) {
+            throw 'Set the SignPath project, organization, signing policy and artifact configuration variables.'
           }
-          if (-not $env:WIN_CSC_LINK -or -not $env:STUDYHUB_WINDOWS_PUBLISHER) {
-            throw 'A Windows signing certificate and its STUDYHUB_WINDOWS_PUBLISHER name are required.'
-          }
+          ./scripts/build-update-installer.ps1 -Architecture $env:STUDYHUB_ARCHITECTURE -Channel $env:STUDYHUB_RELEASE_CHANNEL
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $semverBase = '(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
-          $expectedVersion = switch ($env:STUDYHUB_RELEASE_CHANNEL) {
-            'stable' { "^$semverBase$" }
-            'beta' { "^$semverBase-(?:rc|beta)\.(?:0|[1-9][0-9]*)$" }
-            'dev' { "^$semverBase-dev\.(?:0|[1-9][0-9]*)$" }
-            default { throw 'Unknown release channel.' }
-          }
-          if ($version -cnotmatch $expectedVersion) {
-            throw 'Use X.Y.Z on stable, X.Y.Z-rc.N or X.Y.Z-beta.N on beta, or X.Y.Z-dev.N on dev.'
-          }
-          $env:STUDYHUB_UPDATE_FEED_URL = "https://github.com/$releaseRepo/releases/download/"
-          $env:STUDYHUB_UPDATE_CHANNEL = if ($env:STUDYHUB_RELEASE_CHANNEL -eq 'stable') { 'latest' } else { $env:STUDYHUB_RELEASE_CHANNEL }
-          npm run prepare:cloud
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npx --no-install electron-builder --win --${{ matrix.arch }} --config electron-builder.publish.yml --publish never
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $installer = "dist/StudyHub-Setup-$version-${{ matrix.arch }}.exe"
-          $signature = Get-AuthenticodeSignature -LiteralPath $installer
-          if ($signature.Status -ne 'Valid' -or
-              $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne $env:STUDYHUB_WINDOWS_PUBLISHER) {
-            throw 'The update installer must have a valid Windows signature matching STUDYHUB_WINDOWS_PUBLISHER.'
-          }
-          node scripts/verify-update-assets.mjs ${{ matrix.arch }} $env:STUDYHUB_UPDATE_CHANNEL
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "installer=StudyHub-Setup-$version-$env:STUDYHUB_ARCHITECTURE.exe" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Upload unsigned installer for origin verification
+        if: steps.unsigned.outcome == 'success'
+        id: unsigned-artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-${{ matrix.arch }}
+          path: dist/${{ steps.unsigned.outputs.installer }}
+          if-no-files-found: error
+          retention-days: 1
+      - name: Obtain signed Windows installer
+        if: steps.unsigned.outcome == 'success'
+        uses: SignPath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.unsigned-artifact.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-installer
+          parameters: |
+            version: ${{ toJSON(steps.unsigned.outputs.version) }}
+            architecture: ${{ toJSON(matrix.arch) }}
+      - name: Verify signature and finalize update assets
+        if: steps.unsigned.outcome == 'success'
+        shell: pwsh
+        env:
+          STUDYHUB_RELEASE_REPOSITORY: ${{ vars.STUDYHUB_RELEASE_REPOSITORY }}
+          STUDYHUB_WINDOWS_PUBLISHER: ${{ vars.STUDYHUB_WINDOWS_PUBLISHER }}
+          STUDYHUB_RELEASE_CHANNEL: ${{ inputs.channel }}
+          STUDYHUB_ARCHITECTURE: ${{ matrix.arch }}
+          STUDYHUB_SIGNED_INSTALLER: signed-installer/${{ steps.unsigned.outputs.installer }}
+        run: |
+          $channel = if ($env:STUDYHUB_RELEASE_CHANNEL -eq 'stable') { 'latest' } else { $env:STUDYHUB_RELEASE_CHANNEL }
+          ./scripts/finalize-update-installer.ps1 -Architecture $env:STUDYHUB_ARCHITECTURE -Channel $channel -SignedInstaller $env:STUDYHUB_SIGNED_INSTALLER
       - name: Checksums
         shell: pwsh
         run: |
