@@ -1,0 +1,16 @@
+# 한국어 문서·고정 파일은 포맷터 대상에서 제외
+AGENTS.md
+DEV_TOOLS.md
+PRODUCT_SPEC.md
+ROADMAP.md
+README.md
+CHANGELOG.md
+skills-lock.json
+
+# 빌드/의존성
+node_modules/
+out/
+dist/
+release/
+coverage/
+.agents/

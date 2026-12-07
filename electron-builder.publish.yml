@@ -1,0 +1,15 @@
+# GitHub Releases에서 받는 서명된 업데이트 설치 파일.
+# 워크플로가 공개 배포 저장소 다운로드 경로, 채널, 인증서 게시자 이름을 제공한다.
+extends: electron-builder.yml
+
+publish:
+  provider: generic
+  url: ${env.STUDYHUB_UPDATE_FEED_URL}
+  channel: ${env.STUDYHUB_UPDATE_CHANNEL}
+  useMultipleRangeRequest: false
+
+win:
+  forceCodeSigning: true
+  verifyUpdateCodeSignature: true
+  signtoolOptions:
+    publisherName: ${env.STUDYHUB_WINDOWS_PUBLISHER}

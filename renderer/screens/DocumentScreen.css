@@ -1,0 +1,24 @@
+/* 인쇄 시 문서 화면만 남긴다. PDF는 현재 렌더링된 페이지만 인쇄된다. */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  .studyhub-document-print-root,
+  .studyhub-document-print-root * {
+    visibility: visible;
+  }
+
+  .studyhub-document-print-root {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+    background: #fff;
+  }
+
+  .studyhub-document-print-root header,
+  .studyhub-pdf-toolbar,
+  .studyhub-pdf-page:not([data-rendered='true']) {
+    display: none !important;
+  }
+}

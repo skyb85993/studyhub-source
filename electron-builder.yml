@@ -1,0 +1,61 @@
+# electron-builder — Windows ARM64/x64 별도 NSIS 설치 프로그램 (공개 배포 비활성)
+directories:
+  output: dist
+  buildResources: resources
+
+appId: com.studyhub.desktop
+productName: StudyHub
+copyright: Copyright © 2026 StudyHub
+
+files:
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**/*
+  - package.json
+  - '!**/*.map'
+  - '!**/*.md'
+
+extraResources:
+  - from: LICENSE
+    to: LICENSE
+  - from: docs/THIRD_PARTY_LICENSES.md
+    to: THIRD_PARTY_LICENSES.md
+  - from: vendor/tessdata
+    to: tessdata
+    filter: ['**/*']
+  - from: resources/tray-icon.png
+    to: tray-icon.png
+  - from: out/cloud-config.json
+    to: cloud-config.json
+
+# better-sqlite3 v13은 win32-arm64/x64 N-API prebuild를 포함하므로 소스 리빌드 불필요
+npmRebuild: false
+
+asar: true
+asarUnpack:
+  - '**/*.node'
+  - node_modules/better-sqlite3/**/*
+  - node_modules/better-sqlite3/prebuilds/**/*
+  - node_modules/@napi-rs/canvas/**/*
+
+# 공개 업데이트 피드/배포는 승인 전까지 비활성 (D-03 미결)
+publish: null
+
+win:
+  target: nsis
+  icon: resources/app-icon.ico
+  legalTrademarks: ''
+  verifyUpdateCodeSignature: true
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createStartMenuShortcut: true
+  createDesktopShortcut: true
+  menuCategory: false
+  shortcutName: StudyHub
+  uninstallDisplayName: StudyHub
+  deleteAppDataOnUninstall: false
+  artifactName: 'StudyHub-Setup-${version}-${arch}.${ext}'

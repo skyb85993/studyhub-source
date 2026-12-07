@@ -1,0 +1,76 @@
+/* PDF.js TextLayer의 선택/복사에 필요한 최소 스타일만 적용한다. */
+.studyhub-pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  color-scheme: only light;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.studyhub-pdf-text-layer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+
+.studyhub-pdf-text-layer > :not(.markedContent),
+.studyhub-pdf-text-layer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.studyhub-pdf-text-layer .markedContent {
+  display: contents;
+}
+
+.studyhub-pdf-text-layer ::selection {
+  color: transparent;
+  background: color-mix(in srgb, AccentColor, transparent 50%);
+}
+
+.studyhub-pdf-text-layer mark {
+  margin: -1px;
+  padding: 1px;
+  border-radius: 3px;
+  color: transparent;
+  background: color-mix(in srgb, var(--sh-accent) 35%, transparent);
+}
+
+.studyhub-pdf-page {
+  contain: layout style;
+}
+
+.studyhub-pdf-page[data-current-match='true'] {
+  outline: 2px solid var(--sh-accent);
+  outline-offset: 4px;
+}
+
+@media print {
+  .studyhub-pdf-toolbar,
+  .studyhub-pdf-page:not([data-rendered='true']) {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studyhub-pdf-page {
+    scroll-behavior: auto !important;
+  }
+}

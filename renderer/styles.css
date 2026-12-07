@@ -1,0 +1,264 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+/*
+ * StudyHub 디자인 토큰 — 독자적인 데스크톱 디자인 언어
+ * (Linear / Notion / Raycast / Windows 11에서 영감, 복제 아님)
+ * 계층: bg(앱 배경) < surface(카드) < surface-2(올려진 표면) < overlay(팝오버)
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* 앱 프레임, 작업 영역, 메뉴에 같은 표면 계층을 사용한다. */
+  --sh-bg: #191c1b;
+  --sh-chrome: #202422;
+  --sh-selection: #283d36;
+  --sh-surface: #202422;
+  --sh-surface-2: #2b302d;
+  --sh-overlay: #303632;
+  --sh-border: #363d39;
+  --sh-border-strong: #535e57;
+  --sh-text: #eff1ec;
+  --sh-text-muted: #bac3bb;
+  --sh-text-faint: #a0aba2;
+  --sh-accent: #94d6c1; /* 다크 배경 위 텍스트/아이콘/보더 */
+  --sh-accent-solid: #177466; /* 채워진 버튼 (흰 글자, AA 통과) */
+  --sh-accent-solid-hover: #115e53;
+  --sh-on-accent: #ffffff;
+  --sh-ok: #3ecf8e;
+  --sh-warn: #fbbf24;
+  --sh-danger: #dc2626; /* 채워진 위험 버튼 (흰 글자) */
+  --sh-danger-text: #f87171; /* 텍스트 위험 표시 */
+  --sh-focus: #83d7c2; /* 포커스 링 */
+
+  --sh-radius-sm: 6px;
+  --sh-radius-md: 8px;
+  --sh-radius-lg: 12px;
+  --sh-radius-xl: 16px;
+
+  --sh-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35);
+  --sh-shadow-md: 0 4px 14px rgb(0 0 0 / 0.4);
+  --sh-shadow-lg: 0 12px 32px rgb(0 0 0 / 0.5);
+
+  --sh-motion-fast: 120ms;
+  --sh-motion-md: 200ms;
+  --sh-motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* shadcn/ui 호환 변수 */
+  --radius: var(--sh-radius-md);
+  --background: var(--sh-bg);
+  --foreground: var(--sh-text);
+  --card: var(--sh-surface);
+  --card-foreground: var(--sh-text);
+  --popover: var(--sh-overlay);
+  --popover-foreground: var(--sh-text);
+  --primary: var(--sh-accent-solid);
+  --primary-foreground: var(--sh-on-accent);
+  --secondary: var(--sh-surface-2);
+  --secondary-foreground: var(--sh-text);
+  --muted: var(--sh-surface-2);
+  --muted-foreground: var(--sh-text-muted);
+  --accent: var(--sh-surface-2);
+  --accent-foreground: var(--sh-text);
+  --destructive: var(--sh-danger);
+  --destructive-foreground: var(--sh-on-accent);
+  --border: var(--sh-border);
+  --input: var(--sh-border-strong);
+  --ring: var(--sh-focus);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --sh-bg: #f7f8f4;
+  --sh-chrome: #eef1eb;
+  --sh-selection: #dcebe2;
+  --sh-surface: #ffffff;
+  --sh-surface-2: #e6ebe4;
+  --sh-overlay: #ffffff;
+  --sh-border: #d9ded6;
+  --sh-border-strong: #a5afa4;
+  --sh-text: #202720;
+  --sh-text-muted: #4f5d54;
+  --sh-text-faint: #58665d;
+  --sh-accent: #115e53;
+  --sh-accent-solid: #177466;
+  --sh-accent-solid-hover: #115e53;
+  --sh-on-accent: #ffffff;
+  --sh-ok: #0e7a4d;
+  --sh-warn: #b45309;
+  --sh-danger: #dc2626;
+  --sh-danger-text: #b91c1c;
+  --sh-focus: #177466;
+
+  --sh-shadow-sm: 0 1px 2px rgb(16 24 40 / 0.08);
+  --sh-shadow-md: 0 4px 14px rgb(16 24 40 / 0.1);
+  --sh-shadow-lg: 0 12px 32px rgb(16 24 40 / 0.16);
+}
+
+/* Tailwind v4: shadcn/ui 토큰을 StudyHub 토큰에 연결 */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-md: var(--sh-radius-md);
+  --radius-lg: var(--sh-radius-lg);
+  --font-sans:
+    'Segoe UI Variable', 'Segoe UI', 'Malgun Gothic', '맑은 고딕', system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: var(--sh-bg);
+  color: var(--sh-text);
+  font-size: 14px;
+  line-height: 1.55;
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 포커스 링 (키보드 접근성) */
+:focus-visible {
+  outline: 2px solid var(--sh-focus);
+  outline-offset: 2px;
+}
+
+/* 모션 감소 설정 존중 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* 인앱 '모션 줄이기' 옵션 (시스템 설정과 독립적으로 동작) */
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* 팔레트 항목 순차 등장 (reduced-motion 존중) */
+@media (prefers-reduced-motion: no-preference) {
+  .palette-item-enter {
+    animation: palette-item-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+}
+@keyframes palette-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 공통 작업 영역 */
+.workspace-scroll {
+  container-type: inline-size;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sh-border-strong) transparent;
+}
+
+.workspace-page {
+  width: min(100%, 1120px);
+  margin-inline: auto;
+  padding: 28px clamp(18px, 4cqi, 44px) 36px;
+}
+
+.workspace-heading {
+  color: var(--sh-text);
+  font-size: clamp(24px, 4cqi, 38px);
+  font-weight: 650;
+  line-height: 1.22;
+  letter-spacing: -0.035em;
+}
+
+.dashboard-widgets {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: clamp(20px, 5cqi, 56px);
+  row-gap: 18px;
+}
+
+.account-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 26px;
+}
+
+@container (min-width: 660px) {
+  .dashboard-widgets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dashboard-widget-wide {
+    grid-column: 1 / -1;
+  }
+
+  .account-columns {
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  }
+}
+
+::selection {
+  color: var(--sh-text);
+  background: var(--sh-selection);
+}
+
+.workspace-page-scroller {
+  padding: 28px 24px 36px;
+}
+
+.workspace-page-scroller > * {
+  max-width: 1032px;
+  margin-inline: auto;
+}
+
+.settings-section {
+  border-top: 1px solid var(--sh-border);
+  padding-block: 20px;
+}
+
+.settings-jump-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr));
+}

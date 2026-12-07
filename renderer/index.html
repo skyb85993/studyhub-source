@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#10151c" />
+    <!-- file:// 프로덕션은 응답 헤더를 받을 수 없으므로 meta CSP를 사용한다. main/csp.ts와 동일해야 한다 (frame-ancestors는 meta 전달이 스펙상 무시되므로 헤더 전용 — applyCspToSession 참조) -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%8E%93%3C/text%3E%3C/svg%3E"
+    />
+    <title>StudyHub</title>
+  </head>
+  <body>
+    <main id="root" role="main" aria-label="StudyHub 초기 화면"></main>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,46 @@
+# 의존성
+node_modules/
+
+# 빌드/테스트 산출물
+dist/
+out/
+build/
+release/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+.vite/
+
+# 로그/캐시
+logs/
+*.log
+npm-debug.log*
+
+# 시크릿/환경변수
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+
+# 로컬 DB/백업/사용자 데이터
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+backups/
+userData/
+
+# 머신 전용 설정 (재생성 방법은 DEV_TOOLS.md 참조)
+opencode.json
+.opencode/
+
+# 설치된 스킬 벤더 (skills-lock.json으로 재현 가능)
+.agents/skills/
+
+# OS 잡파일
+Thumbs.db
+.DS_Store

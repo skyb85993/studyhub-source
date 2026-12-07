@@ -1,0 +1,17 @@
+# 서명 준비 설정 — 실제 서명은 인증서 발급/승인 후에만 실행한다.
+# 사용 예(승인 후):
+#   $env:WIN_CSC_LINK="C:\secure\studyhub-ev.pfx"   # 또는 base64 / https URL
+#   $env:WIN_CSC_KEY_PASSWORD="<secret from secret store>"
+#   $env:WIN_CSC_SHA1="<certificate sha1 thumbprint>"
+#   npx electron-builder --win --arm64 --config electron-builder.signing.yml --publish never
+# 비밀값은 이 파일에 쓰지 않는다. 서명 없는 기본 빌드는 electron-builder.yml을 사용한다.
+extends: electron-builder.yml
+
+win:
+  signtoolOptions:
+    certificateFile: ${env.WIN_CSC_LINK}
+    certificatePassword: ${env.WIN_CSC_KEY_PASSWORD}
+    certificateSha1: ${env.WIN_CSC_SHA1}
+    signingHashAlgorithms:
+      - sha256
+  verifyUpdateCodeSignature: true

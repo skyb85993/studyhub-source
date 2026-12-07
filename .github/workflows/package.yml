@@ -1,0 +1,145 @@
+name: Package (Windows ARM64/x64)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: '릴리스 채널'
+        type: choice
+        options: [stable, beta, dev]
+        default: stable
+      prepare_update_feed:
+        description: 'GitHub Releases용 서명된 설치 파일 및 메타데이터 준비'
+        type: boolean
+        default: false
+      create_release_draft:
+        description: '서명 산출물 검증 후 공개 배포 저장소에 릴리스 초안 생성'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    env:
+      STUDYHUB_SUPABASE_URL: ${{ vars.STUDYHUB_SUPABASE_URL }}
+      STUDYHUB_SUPABASE_PUBLISHABLE_KEY: ${{ vars.STUDYHUB_SUPABASE_PUBLISHABLE_KEY }}
+      STUDYHUB_GOOGLE_CLIENT_ID: ${{ vars.STUDYHUB_GOOGLE_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+          architecture: ${{ matrix.arch }}
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Test
+        run: npm test
+      - name: Build renderer/main
+        run: npm run build
+      - name: Package offline NSIS (${{ matrix.arch }})
+        if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.prepare_update_feed && !inputs.create_release_draft) }}
+        run: npm run dist:win:${{ matrix.arch }}
+      - name: Package signed update assets (${{ matrix.arch }})
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.prepare_update_feed || inputs.create_release_draft) }}
+        shell: pwsh
+        env:
+          STUDYHUB_RELEASE_CHANNEL: ${{ inputs.channel }}
+          STUDYHUB_RELEASE_REPOSITORY: ${{ vars.STUDYHUB_RELEASE_REPOSITORY }}
+          STUDYHUB_WINDOWS_PUBLISHER: ${{ vars.STUDYHUB_WINDOWS_PUBLISHER }}
+          WIN_CSC_LINK: ${{ secrets.STUDYHUB_WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.STUDYHUB_WIN_CSC_KEY_PASSWORD }}
+        run: |
+          $releaseRepo = $env:STUDYHUB_RELEASE_REPOSITORY
+          if ($releaseRepo -notmatch '^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9_.-]+$' -or
+              $releaseRepo -match '/\.{1,2}$' -or $releaseRepo -eq $env:GITHUB_REPOSITORY) {
+            throw 'Set STUDYHUB_RELEASE_REPOSITORY to the separate public release repository in owner/repo form.'
+          }
+          if (-not $env:WIN_CSC_LINK -or -not $env:STUDYHUB_WINDOWS_PUBLISHER) {
+            throw 'A Windows signing certificate and its STUDYHUB_WINDOWS_PUBLISHER name are required.'
+          }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $semverBase = '(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
+          $expectedVersion = switch ($env:STUDYHUB_RELEASE_CHANNEL) {
+            'stable' { "^$semverBase$" }
+            'beta' { "^$semverBase-(?:rc|beta)\.(?:0|[1-9][0-9]*)$" }
+            'dev' { "^$semverBase-dev\.(?:0|[1-9][0-9]*)$" }
+            default { throw 'Unknown release channel.' }
+          }
+          if ($version -cnotmatch $expectedVersion) {
+            throw 'Use X.Y.Z on stable, X.Y.Z-rc.N or X.Y.Z-beta.N on beta, or X.Y.Z-dev.N on dev.'
+          }
+          $env:STUDYHUB_UPDATE_FEED_URL = "https://github.com/$releaseRepo/releases/download/"
+          $env:STUDYHUB_UPDATE_CHANNEL = if ($env:STUDYHUB_RELEASE_CHANNEL -eq 'stable') { 'latest' } else { $env:STUDYHUB_RELEASE_CHANNEL }
+          npm run prepare:cloud
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx --no-install electron-builder --win --${{ matrix.arch }} --config electron-builder.publish.yml --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installer = "dist/StudyHub-Setup-$version-${{ matrix.arch }}.exe"
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($signature.Status -ne 'Valid' -or
+              $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne $env:STUDYHUB_WINDOWS_PUBLISHER) {
+            throw 'The update installer must have a valid Windows signature matching STUDYHUB_WINDOWS_PUBLISHER.'
+          }
+          node scripts/verify-update-assets.mjs ${{ matrix.arch }} $env:STUDYHUB_UPDATE_CHANNEL
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dist/*.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($_.Name)" | Out-File -Append -Encoding utf8 dist/SHA256SUMS.txt
+          }
+      - name: Retain artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: studyhub-${{ matrix.arch }}
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/*.yml
+            !dist/builder-debug.yml
+            dist/SHA256SUMS.txt
+          retention-days: 30
+  release-draft:
+    name: Create GitHub release draft
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.create_release_draft }}
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: studyhub-release-draft-${{ vars.STUDYHUB_RELEASE_REPOSITORY }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: studyhub-*
+          path: release-artifacts
+      - name: Attach both architectures to a new draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.STUDYHUB_RELEASE_TOKEN }}
+          STUDYHUB_RELEASE_REPOSITORY: ${{ vars.STUDYHUB_RELEASE_REPOSITORY }}
+          STUDYHUB_RELEASE_CHANNEL: ${{ inputs.channel }}
+        run: ./scripts/create-release-draft.ps1
