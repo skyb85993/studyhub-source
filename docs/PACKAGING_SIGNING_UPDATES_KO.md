@@ -107,6 +107,34 @@ check(0.1.0) → {"state":"not-available","message":"현재 최신 버전입니�
 
 공개 소스 저장소 `skyb85993/studyhub-source`에서 소스와 빌드 워크플로를 관리한다. 공개 배포 저장소 `skyb85993/studyhub-releases`에는 설치 파일, 블록맵, 메타데이터만 게시한다. 새 배포 저장소를 만들 때 README로 초기 커밋을 만들어 둔다. 앱은 배포 저장소의 공개 릴리스를 인증 없이 조회하고, 선택한 채널에서 현재 PC에 맞는 설치 파일이 있는 최신 버전의 태그를 사용한다.
 
+#### 자체 업데이트 키를 사용하는 빌드
+
+SignPath 연결을 기다리는 동안 Windows 인증서 없이 업데이트 피드를 구성할 수 있다. 이 빌드는 Ed25519 공개키를 앱에 포함한다. 앱은 해당 키로 서명된 JSON에서 저장소, 채널, 아키텍처, 버전, 설치 파일명과 SHA-512를 검증하고 실행 직전 파일을 다시 검사한다. 설치 파일에는 Windows Authenticode 서명이 없어 PC의 Windows 실행 정책이 설치를 차단할 수 있다.
+
+전용 키는 한 번만 만든다. 개인 키는 저장소나 설치 파일에 넣지 않고 제한된 접근 권한과 복구 가능한 백업을 갖춘 위치에 보관한다.
+
+```powershell
+$keyDir = Join-Path $env:LOCALAPPDATA "StudyHubReleaseKeys"
+node scripts/sign-update-manifests.mjs keygen $keyDir
+$env:STUDYHUB_RELEASE_REPOSITORY = "skyb85993/studyhub-releases"
+$publicKey = Join-Path $keyDir "update-public.der"
+npm run build
+./scripts/build-update-installer.ps1 -Architecture arm64 -Channel beta -ManifestPublicKey $publicKey
+./scripts/build-update-installer.ps1 -Architecture x64 -Channel beta -ManifestPublicKey $publicKey
+
+$version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+$env:STUDYHUB_UPDATE_SIGNING_KEY_FILE = Join-Path $keyDir "update-private.pem"
+try {
+    node scripts/sign-update-manifests.mjs sign dist beta $env:STUDYHUB_RELEASE_REPOSITORY $version $publicKey arm64 x64
+} finally {
+    Remove-Item Env:STUDYHUB_UPDATE_SIGNING_KEY_FILE
+}
+```
+
+공개 승인을 받은 뒤 해당 버전의 사전 출시 릴리스에 두 설치 파일과 아키텍처별 `*.manifest.json` 및 `*.manifest.json.sig` 파일을 추가한다. 이 방식은 전체 설치 파일을 다운로드한다. 기존 `rc.11` 사용자에게는 공개키가 포함된 버전을 한 번 직접 설치하게 안내한다. 이후 Windows 코드 서명도 사용하게 되면 기존 설치본을 위해 자체 키로 서명한 메타데이터를 계속 제공한다.
+
+비공개 저장소의 `update-rehearsal/manifest` 계열 브랜치는 임시 키로 두 아키텍처의 실제 설치와 업데이트를 검증한다.
+
 #### SignPath 연동
 
 SignPath Foundation의 승인을 받은 뒤 공개 소스 저장소를 GitHub.com Trusted Build System에 연결한다. SignPath 프로젝트에 [설치 파일 서명 설정](../.github/signpath/studyhub-installer.xml)을 등록하고 릴리스 서명 정책을 선택한다. 이 설정은 Actions가 올린 ZIP에서 지정한 ARM64 또는 x64 NSIS 설치 파일의 제품명과 버전을 확인한 후 Authenticode로 서명한다.

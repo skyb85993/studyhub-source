@@ -12,6 +12,8 @@ jobs:
   update:
     if: github.event.repository.private
     name: Update (${{ matrix.arch }})
+    env:
+      REHEARSAL_SIGNING: ${{ startsWith(github.ref, 'refs/heads/update-rehearsal/manifest') && 'Manifest' || 'Windows' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     strategy:
@@ -34,16 +36,16 @@ jobs:
       - name: Trust temporary signing certificates
         shell: pwsh
         timeout-minutes: 2
-        run: ./scripts/test-windows-update.ps1 -Architecture ${{ matrix.arch }} -Phase Initialize
+        run: ./scripts/test-windows-update.ps1 -Architecture ${{ matrix.arch }} -Phase Initialize -Signing $env:REHEARSAL_SIGNING
       - name: Package and test-sign the base version
         shell: pwsh
         timeout-minutes: 12
-        run: ./scripts/test-windows-update.ps1 -Architecture ${{ matrix.arch }} -Phase Base
+        run: ./scripts/test-windows-update.ps1 -Architecture ${{ matrix.arch }} -Phase Base -Signing $env:REHEARSAL_SIGNING
       - name: Package and test-sign the update
         shell: pwsh
         timeout-minutes: 12
-        run: ./scripts/test-windows-update.ps1 -Architecture ${{ matrix.arch }} -Phase Update
+        run: ./scripts/test-windows-update.ps1 -Architecture ${{ matrix.arch }} -Phase Update -Signing $env:REHEARSAL_SIGNING
       - name: Install the base and exercise the actual updater
         shell: pwsh
         timeout-minutes: 6
-        run: ./scripts/test-windows-update.ps1 -Architecture ${{ matrix.arch }} -Phase Verify
+        run: ./scripts/test-windows-update.ps1 -Architecture ${{ matrix.arch }} -Phase Verify -Signing $env:REHEARSAL_SIGNING

@@ -1,10 +1,11 @@
 param(
     [Parameter(Mandatory)][ValidateSet('arm64', 'x64')][string]$Architecture,
-    [Parameter(Mandatory)][ValidateSet('Initialize', 'Base', 'Update', 'Verify')][string]$Phase
+    [Parameter(Mandatory)][ValidateSet('Initialize', 'Base', 'Update', 'Verify')][string]$Phase,
+    [ValidateSet('Windows', 'Manifest')][string]$Signing = 'Windows'
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
-    throw 'Run on a disposable GitHub-hosted Windows runner. This test trusts temporary signing certificates and installs StudyHub.'
+    throw 'Run on a disposable GitHub-hosted Windows runner. This test installs StudyHub and uses disposable signing keys.'
 }
 if ((node -p 'process.arch') -cne $Architecture -or
     [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant() -cne $Architecture) {
@@ -14,12 +15,19 @@ if ((node -p 'process.arch') -cne $Architecture -or
 $baseVersion = '90.0.0-rc.1'
 $updateVersion = '90.0.0-rc.2'
 $sandbox = Join-Path $env:RUNNER_TEMP 'studyhub-update'
+$keyDirectory = Join-Path $sandbox 'keys'
+$publicKey = Join-Path $keyDirectory 'update-public.der'
 $env:STUDYHUB_WINDOWS_PUBLISHER = 'StudyHub Rehearsal'
 $env:STUDYHUB_RELEASE_REPOSITORY = 'studyhub-test/windows-releases'
 Write-Host "Rehearsal $Phase on $Architecture"
 
 if ($Phase -eq 'Initialize') {
     New-Item -ItemType Directory -Path $sandbox | Out-Null
+    if ($Signing -eq 'Manifest') {
+        node scripts/sign-update-manifests.mjs keygen $keyDirectory
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        return
+    }
     foreach ($publisher in $env:STUDYHUB_WINDOWS_PUBLISHER, 'StudyHub Other Rehearsal Publisher') {
         $signer = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=$publisher" -CertStoreLocation Cert:\CurrentUser\My
         $certificatePath = Join-Path $sandbox "$publisher.cer"
@@ -38,7 +46,7 @@ if ($Phase -eq 'Verify') {
     if ($setup.ExitCode -ne 0 -or !(Test-Path -LiteralPath (Join-Path $installDir 'StudyHub.exe'))) {
         throw "Base installer failed (exit $($setup.ExitCode))."
     }
-    node scripts/test-windows-update.mjs $sandbox $baseVersion $updateVersion $Architecture
+    node scripts/test-windows-update.mjs $sandbox $baseVersion $updateVersion $Architecture $Signing
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     return
 }
@@ -51,6 +59,16 @@ function Get-RehearsalCertificate([string]$Publisher) {
 $version = if ($Phase -eq 'Base') { $baseVersion } else { $updateVersion }
 npm pkg set "version=$version"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($Signing -eq 'Manifest') {
+    ./scripts/build-update-installer.ps1 -Architecture $Architecture -Channel beta -ManifestPublicKey $publicKey
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($Phase -eq 'Update') {
+        $env:STUDYHUB_UPDATE_SIGNING_KEY_FILE = Join-Path $keyDirectory 'update-private.pem'
+        node scripts/sign-update-manifests.mjs sign dist beta $env:STUDYHUB_RELEASE_REPOSITORY $version $publicKey $Architecture
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    return
+}
 ./scripts/build-update-installer.ps1 -Architecture $Architecture -Channel beta
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $name = "StudyHub-Setup-$version-$Architecture.exe"

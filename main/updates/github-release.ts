@@ -13,7 +13,7 @@ const { valid, compare } = requireUpdaterDependency('semver') as {
 type RepositoryFeed = { owner: string; repo: string; downloadBase: string };
 type ReleaseTarget = { version: string; url: string };
 
-export function readGitHubReleaseFeed(configPath: string): RepositoryFeed | null {
+export function readGitHubReleaseFeed(configPath: string, signedManifest = false): RepositoryFeed | null {
   const config = load(readFileSync(configPath, 'utf8')) as {
     provider?: unknown;
     url?: unknown;
@@ -27,8 +27,8 @@ export function readGitHubReleaseFeed(configPath: string): RepositoryFeed | null
   const match = /^\/([\w.-]+)\/([\w.-]+)\/releases\/download\/$/.exec(url.pathname);
   const publishers = Array.isArray(config.publisherName) ? config.publisherName : [config.publisherName];
   if (!match || url.origin !== 'https://github.com' || url.username || url.password || url.search || url.hash ||
-    config.verifyUpdateCodeSignature === false || !publishers.length ||
-    !publishers.every((publisher) => typeof publisher === 'string' && publisher.trim().length > 0)) {
+    (!signedManifest && (config.verifyUpdateCodeSignature === false || !publishers.length ||
+    !publishers.every((publisher) => typeof publisher === 'string' && publisher.trim().length > 0)))) {
     throw new Error('GitHub Releases 업데이트 피드나 서명 게시자가 올바르지 않습니다.');
   }
   return { owner: match[1], repo: match[2], downloadBase: url.href };
@@ -45,6 +45,7 @@ export async function findGitHubRelease(
   channel: string,
   manifest: string,
   architecture: string,
+  requiredAssets: string[] = [],
 ): Promise<ReleaseTarget | null> {
   const pattern = Object.hasOwn(releasePatterns, channel) ? releasePatterns[channel] : undefined;
   if (!pattern) return null;
@@ -70,7 +71,7 @@ export async function findGitHubRelease(
       if (!pattern.test(version) || valid(version) !== version || (newest && compare(version, newest.version) <= 0)) continue;
       const names = new Set(release.assets.filter((asset: { state?: unknown } | null) =>
         asset?.state === 'uploaded').map((asset: { name?: unknown }) => asset.name));
-      if (!names.has(manifest) || !names.has(`StudyHub-Setup-${version}-${architecture}.exe`)) continue;
+      if (!names.has(manifest) || !requiredAssets.every((name) => names.has(name)) || !names.has(`StudyHub-Setup-${version}-${architecture}.exe`)) continue;
       newest = { version, url: new URL(`v${version}/`, feed.downloadBase).href };
     }
 

@@ -1,6 +1,7 @@
+import { Buffer } from 'node:buffer';
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -14,7 +15,7 @@ assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
 const require = createRequire(import.meta.url);
 const { load, dump } = createRequire(require.resolve('electron-updater'))('js-yaml');
 const { extractFile, uncache } = await import('@electron/asar');
-const [sandbox, baseVersion, updateVersion, architecture] = process.argv.slice(2);
+const [sandbox, baseVersion, updateVersion, architecture, signing] = process.argv.slice(2);
 assert.equal(process.arch, architecture);
 const program = join(sandbox, 'installed', 'StudyHub.exe');
 const asar = join(sandbox, 'installed', 'resources', 'app.asar');
@@ -23,30 +24,14 @@ assert.equal(
     .name,
   'electron-updater',
 );
-const manifestName = architecture === 'arm64' ? 'beta-arm64.yml' : 'beta.yml';
+const useManifest = signing === 'Manifest';
+const manifestBase = architecture === 'arm64' ? 'beta-arm64' : 'beta';
+const manifestName = manifestBase + (useManifest ? '.manifest.json' : '.yml');
 const installerName = (version) => `StudyHub-Setup-${version}-${architecture}.exe`;
 const updateInstaller = installerName(updateVersion);
-const correctMeta = load(await readFile(join('dist', manifestName), 'utf8'));
-const wrongFile = join(sandbox, 'wrong-publisher.exe');
-const wrongMeta = { ...correctMeta, files: [{ ...correctMeta.files[0] }] };
-const digest = createHash('sha512');
-for await (const chunk of createReadStream(wrongFile)) digest.update(chunk);
-wrongMeta.files[0].sha512 = digest.digest('base64');
-wrongMeta.files[0].size = (await stat(wrongFile)).size;
-wrongMeta.sha512 = wrongMeta.files[0].sha512;
-
+const manifestBytes = await readFile(join('dist', manifestName));
 const downgrade = '89.0.0-rc.1';
-const olderMeta = {
-  ...correctMeta,
-  version: downgrade,
-  files: [
-    {
-      ...correctMeta.files[0],
-      url: installerName(downgrade),
-    },
-  ],
-};
-const requests = new Set();
+const wrongFile = join(sandbox, 'wrong-publisher.exe');
 const servedVersions = new Map([
   [
     `${installerName(baseVersion)}.blockmap`,
@@ -55,19 +40,62 @@ const servedVersions = new Map([
   [`${updateInstaller}.blockmap`, resolve('dist', `${updateInstaller}.blockmap`)],
   [updateInstaller, resolve('dist', updateInstaller)],
 ]);
-const stages = {
-  older: olderMeta,
-  tampered: correctMeta,
-  'wrong-publisher': wrongMeta,
-  valid: correctMeta,
-};
+const manifests = new Map([
+  ['valid', manifestBytes],
+  ['tampered', manifestBytes],
+]);
+const signatures = new Map();
+if (useManifest) {
+  const metadata = JSON.parse(manifestBytes.toString('utf8'));
+  const older = Buffer.from(
+    JSON.stringify({
+      ...metadata,
+      version: downgrade,
+      installer: { ...metadata.installer, name: installerName(downgrade) },
+    }),
+  );
+  const privateKey = await readFile(join(sandbox, 'keys', 'update-private.pem'));
+  const realSignature = await readFile(join('dist', manifestName + '.sig'));
+  const other = generateKeyPairSync('ed25519');
+  manifests.set('older', older);
+  manifests.set('wrong-key', manifestBytes);
+  manifests.set('missing-signature', manifestBytes);
+  signatures.set('older', sign(null, older, privateKey));
+  signatures.set('valid', realSignature);
+  signatures.set('tampered', realSignature);
+  signatures.set('wrong-key', sign(null, manifestBytes, other.privateKey));
+} else {
+  const metadata = load(manifestBytes.toString('utf8'));
+  const older = {
+    ...metadata,
+    version: downgrade,
+    files: [{ ...metadata.files[0], url: installerName(downgrade) }],
+  };
+  const digest = createHash('sha512');
+  for await (const chunk of createReadStream(wrongFile)) digest.update(chunk);
+  const sha512 = digest.digest('base64');
+  const wrong = {
+    ...metadata,
+    sha512,
+    files: [{ ...metadata.files[0], sha512, size: (await stat(wrongFile)).size }],
+  };
+  manifests.set('older', dump(older));
+  manifests.set('wrong-publisher', dump(wrong));
+}
+const requests = new Set();
 let stage = 'older';
 const server = createServer(async (request, response) => {
   try {
     const asset = new URL(request.url, 'http://127.0.0.1').pathname.slice(1);
     requests.add(`${stage}:${asset}`);
     if (asset === manifestName) {
-      response.end(dump(stages[stage]));
+      response.end(manifests.get(stage));
+      return;
+    }
+    if (asset === manifestName + '.sig') {
+      const signature = signatures.get(stage);
+      if (signature) response.end(signature);
+      else response.writeHead(404).end();
       return;
     }
     if (asset === updateInstaller && stage === 'tampered') {
@@ -157,7 +185,16 @@ try {
   const check = () => page.evaluate(() => window.studyhub.updates.check());
   const download = () => page.evaluate(() => window.studyhub.updates.download());
   assert.equal((await check()).state, 'not-available');
-  for (const badStage of ['tampered', 'wrong-publisher']) {
+  if (useManifest) {
+    for (const badStage of ['missing-signature', 'wrong-key']) {
+      stage = badStage;
+      const result = await check();
+      assert.equal(result.state, 'error', JSON.stringify(result));
+      assert.ok(!requests.has(`${stage}:${updateInstaller}`));
+      console.log(`Rejected ${stage} metadata on ${architecture}`);
+    }
+  }
+  for (const badStage of useManifest ? ['tampered'] : ['tampered', 'wrong-publisher']) {
     stage = badStage;
     const candidate = await check();
     assert.equal(candidate.state, 'available', JSON.stringify(candidate));
@@ -228,7 +265,7 @@ try {
     ),
   );
   console.log(
-    `PASS ${architecture}: downgrade, tampered hash, wrong signer, NSIS upgrade, automatic relaunch and study data persistence`,
+    `PASS ${architecture}: downgrade, tampered hash, wrong signer (${signing}), NSIS upgrade, automatic relaunch and study data persistence`,
   );
 } finally {
   server.closeAllConnections();

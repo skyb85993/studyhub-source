@@ -58,8 +58,15 @@ jobs:
       - name: Build renderer/main
         run: npm run build
       - name: Package offline NSIS (${{ matrix.arch }})
-        if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.prepare_update_feed && !inputs.create_release_draft) }}
+        if: ${{ (github.event_name != 'workflow_dispatch' || (!inputs.prepare_update_feed && !inputs.create_release_draft)) && !(github.event_name == 'push' && contains(github.ref_name, '-rc.') && hashFiles('resources/update-manifest-public.der') != '') }}
         run: npm run dist:win:${{ matrix.arch }}
+      - name: Package beta with pinned update key (${{ matrix.arch }})
+        if: github.event_name == 'push' && contains(github.ref_name, '-rc.') && hashFiles('resources/update-manifest-public.der') != ''
+        shell: pwsh
+        env:
+          STUDYHUB_RELEASE_REPOSITORY: ${{ vars.STUDYHUB_RELEASE_REPOSITORY || 'skyb85993/studyhub-releases' }}
+          STUDYHUB_ARCHITECTURE: ${{ matrix.arch }}
+        run: ./scripts/build-update-installer.ps1 -Architecture $env:STUDYHUB_ARCHITECTURE -Channel beta -ManifestPublicKey resources/update-manifest-public.der
       - name: Package installer for SignPath
         id: unsigned
         if: ${{ github.event_name == 'workflow_dispatch' && (inputs.prepare_update_feed || inputs.create_release_draft) }}

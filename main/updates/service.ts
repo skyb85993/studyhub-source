@@ -2,13 +2,15 @@
  * 업데이트 파이프라인.
  * Renderer는 상태/동작만 요청하고 피드 URL을 지정할 수 없다.
  * 신뢰 피드 = 패키징된 app-update.yml 또는 격리 E2E 전용 env (STUDYHUB_TEST_UPDATE_FEED).
- * 배포 피드가 포함된 빌드는 Windows 서명과 게시자 검증을 사용한다.
+ * 배포 피드는 Windows 게시자 또는 내장 키로 서명된 업데이트 메타데이터를 검증한다.
  */
-import { existsSync } from 'node:fs';
+import { createPublicKey, type KeyObject } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NsisUpdater, type UpdateInfo } from 'electron-updater';
 import type { UpdateStatus } from '../../shared/ipc';
 import { findGitHubRelease, readGitHubReleaseFeed } from './github-release';
+import { matchesSignedInstaller, signedManifestProvider } from './signed-manifest';
 import { verifyWindowsInstaller } from './windows-signature';
 
 export type UpdatePrefs = { autoUpdateEnabled: boolean; updateChannel: string; updateCheckOnStartup: boolean };
@@ -44,6 +46,10 @@ function matchesInstaller(info: UpdateInfo): boolean {
   return info.files?.length === 1 && info.files[0]?.url === expected;
 }
 
+class StudyHubUpdater extends NsisUpdater {
+  get downloadedInstallerPath() { return this.installerPath; }
+}
+
 export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
   const { logger, onEvent } = deps;
   const configPath = join(deps.resourcesPath, 'app-update.yml');
@@ -54,12 +60,14 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
   let status: UpdateStatus = enabled
     ? { state: 'idle', version: null, percent: null, notes: null, message: '업데이트 확인 준비가 되었습니다.' }
     : { state: 'disabled', version: null, percent: null, notes: null, message: '이 설치본에는 배포용 업데이트 피드가 없습니다.' };
-  let updater: NsisUpdater | null = null;
+  let updater: StudyHubUpdater | null = null;
   let startupTimer: NodeJS.Timeout | null = null;
   let periodicTimer: NodeJS.Timeout | null = null;
   let checkedChannel: string | null = null;
   let githubFeed: ReturnType<typeof readGitHubReleaseFeed> = null;
   let checkedReleaseVersion: string | null = null;
+  let manifestKey: KeyObject | null = null;
+  let checkedManifest: UpdateInfo | null = null;
 
   const publish = (next: UpdateStatus) => {
     status = next;
@@ -72,9 +80,16 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
 
   if (enabled) {
     try {
-      githubFeed = packagedFeed && !testFeed ? readGitHubReleaseFeed(configPath) : null;
-      updater = new NsisUpdater();
+      const keyPath = join(deps.resourcesPath, 'app.asar', 'out', 'main', 'studyhub-update-key.der');
+      if (packagedFeed && existsSync(keyPath)) {
+        manifestKey = createPublicKey({ key: readFileSync(keyPath), format: 'der', type: 'spki' });
+        if (manifestKey.asymmetricKeyType !== 'ed25519') throw new Error('Invalid update verification key.');
+      }
+      githubFeed = packagedFeed && (!testFeed || manifestKey) ? readGitHubReleaseFeed(configPath, Boolean(manifestKey)) : null;
+      if (manifestKey && !githubFeed) throw new Error('Signed updates require a valid GitHub Releases configuration.');
+      updater = new StudyHubUpdater();
       if (packagedFeed) updater.verifyUpdateCodeSignature = verifyWindowsInstaller;
+      if (manifestKey) updater.disableDifferentialDownload = true;
       updater.disableWebInstaller = true;
       updater.autoDownload = false;
       updater.autoInstallOnAppQuit = false;
@@ -96,6 +111,7 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
           publishError('이 PC에 맞는 업데이트 설치 파일을 찾을 수 없습니다.');
           return;
         }
+        if (manifestKey) checkedManifest = info;
         publish({
           state: 'available', version: info.version, percent: null,
           notes: typeof info.releaseNotes === 'string' ? info.releaseNotes.slice(0, 2000) : null,
@@ -126,6 +142,21 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
     }
   }
 
+  const installDownloaded = async (current: StudyHubUpdater) => {
+    if (manifestKey) {
+      const path = current.downloadedInstallerPath;
+      try {
+        if (!checkedManifest || !path || !await matchesSignedInstaller(path, checkedManifest)) {
+          throw new Error('Installer no longer matches signed metadata.');
+        }
+      } catch {
+        publishError('설치 파일 검증에 실패했습니다. 업데이트를 다시 다운로드해 주세요.');
+        return;
+      }
+    }
+    current.quitAndInstall(true, true);
+  };
+
   const scheduleCheck = () => {
     if (deps.getPrefs().autoUpdateEnabled) void service.check();
   };
@@ -154,10 +185,14 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
       u.allowDowngrade = false;
       checkedChannel = channel;
       checkedReleaseVersion = null;
+      checkedManifest = null;
       try {
         publish({ state: 'checking', version: null, percent: null, notes: null, message: '업데이트를 확인하고 있습니다.' });
-        if (githubFeed) {
-          const release = await findGitHubRelease(githubFeed, channel, `${u.channel}.yml`, process.arch);
+        if (githubFeed && !testFeed) {
+          const manifest = manifestKey ? `${u.channel}.manifest.json` : `${u.channel}.yml`;
+          const release = await findGitHubRelease(
+            githubFeed, channel, manifest, process.arch, manifestKey ? [manifest + '.sig'] : [],
+          );
           if (!release) {
             publish({ state: 'not-available', version: null, percent: null, notes: null, message: '선택한 채널에 공개된 업데이트가 없습니다.' });
             return status;
@@ -167,7 +202,17 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
             return status;
           }
           checkedReleaseVersion = release.version;
-          u.setFeedURL({ provider: 'generic', url: release.url, useMultipleRangeRequest: false });
+          if (manifestKey) {
+            u.setFeedURL(signedManifestProvider(new URL(release.url), u.channel, manifestKey, {
+              repository: `${githubFeed.owner}/${githubFeed.repo}`, channel, architecture: process.arch, version: release.version,
+            }));
+          } else {
+            u.setFeedURL({ provider: 'generic', url: release.url, useMultipleRangeRequest: false });
+          }
+        } else if (manifestKey && githubFeed && testFeed) {
+          u.setFeedURL(signedManifestProvider(new URL(testFeed), u.channel, manifestKey, {
+            repository: `${githubFeed.owner}/${githubFeed.repo}`, channel, architecture: process.arch,
+          }));
         }
         const result = await u.checkForUpdates();
         logger.info('UPDATE_CHECK_RESULT', `channel=${channel} available=${Boolean(result?.isUpdateAvailable)}`);
@@ -205,12 +250,12 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
         return status;
       }
       logger.info('UPDATE_INSTALL_REQUESTED', status.version ?? '');
-      u.quitAndInstall(true, true);
+      await installDownloaded(u);
       return status;
     },
     async restart() {
       if (!updater || status.state !== 'downloaded') throw new Error('설치할 업데이트가 없습니다.');
-      updater.quitAndInstall(true, true);
+      await installDownloaded(updater);
     },
     dispose() {
       if (startupTimer) clearTimeout(startupTimer);
