@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('arm64', 'x64')][string]$Architecture,
     [Parameter(Mandatory)][ValidateSet('Initialize', 'Base', 'Update', 'Verify')][string]$Phase,
-    [ValidateSet('Windows', 'Manifest')][string]$Signing = 'Windows'
+    [ValidateSet('Windows', 'Manifest', 'Public')][string]$Signing = 'Windows'
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -20,6 +20,15 @@ $publicKey = Join-Path $keyDirectory 'update-public.der'
 $env:STUDYHUB_WINDOWS_PUBLISHER = 'StudyHub Rehearsal'
 $env:STUDYHUB_RELEASE_REPOSITORY = 'studyhub-test/windows-releases'
 Write-Host "Rehearsal $Phase on $Architecture"
+
+if ($Signing -eq 'Public') {
+    if ($Phase -ne 'Verify') { throw 'Published updates only use the Verify phase.' }
+    $baseVersion = $env:STUDYHUB_REHEARSAL_BASE
+    $updateVersion = $env:STUDYHUB_REHEARSAL_UPDATE
+    $beta = '^\d+\.\d+\.\d+-(?:rc|beta)\.\d+$'
+    if ($baseVersion -cnotmatch $beta -or $updateVersion -cnotmatch $beta) { throw 'Expected two beta versions.' }
+    New-Item -ItemType Directory -Path $sandbox | Out-Null
+}
 
 if ($Phase -eq 'Initialize') {
     New-Item -ItemType Directory -Path $sandbox | Out-Null

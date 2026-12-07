@@ -1,0 +1,61 @@
+name: Test published Windows update
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_version:
+        description: Released beta to install first
+        type: string
+        required: true
+      update_version:
+        description: Released beta the app must discover
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    name: Published upgrade (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2025 }
+          - { arch: arm64, runner: windows-11-arm }
+    env:
+      STUDYHUB_REHEARSAL_BASE: ${{ inputs.base_version }}
+      STUDYHUB_REHEARSAL_UPDATE: ${{ inputs.update_version }}
+      STUDYHUB_REHEARSAL_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+          architecture: ${{ matrix.arch }}
+          cache: npm
+      - run: npm ci
+      - name: Download the published beta and verify its SHA-256
+        shell: pwsh
+        run: |
+          $version = $env:STUDYHUB_REHEARSAL_BASE
+          if ($version -cnotmatch '^\d+\.\d+\.\d+-(?:rc|beta)\.\d+$') { throw 'Expected a beta version.' }
+          $name = "StudyHub-Setup-$version-$env:STUDYHUB_REHEARSAL_ARCH.exe"
+          $base = "https://github.com/skyb85993/studyhub-releases/releases/download/v$version"
+          New-Item -ItemType Directory -Path dist | Out-Null
+          curl.exe --silent --show-error --fail --location --max-time 180 --retry 2 --output "dist/$name" "$base/$name"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe --silent --show-error --fail --location --max-time 30 --output dist/SHA256SUMS.txt "$base/SHA256SUMS.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash -LiteralPath "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -LiteralPath dist/SHA256SUMS.txt) -cnotcontains "$hash  $name") {
+            throw 'Published installer checksum does not match.'
+          }
+      - name: Install and update through public GitHub Releases
+        shell: pwsh
+        run: ./scripts/test-windows-update.ps1 -Architecture $env:STUDYHUB_REHEARSAL_ARCH -Phase Verify -Signing Public

@@ -25,124 +25,129 @@ assert.equal(
   'electron-updater',
 );
 const useManifest = signing === 'Manifest';
+const publicFeed = signing === 'Public';
 const manifestBase = architecture === 'arm64' ? 'beta-arm64' : 'beta';
 const manifestName = manifestBase + (useManifest ? '.manifest.json' : '.yml');
 const installerName = (version) => `StudyHub-Setup-${version}-${architecture}.exe`;
 const updateInstaller = installerName(updateVersion);
-const manifestBytes = await readFile(join('dist', manifestName));
-const downgrade = '89.0.0-rc.1';
-const wrongFile = join(sandbox, 'wrong-publisher.exe');
-const servedVersions = new Map([
-  [
-    `${installerName(baseVersion)}.blockmap`,
-    resolve('dist', `${installerName(baseVersion)}.blockmap`),
-  ],
-  [`${updateInstaller}.blockmap`, resolve('dist', `${updateInstaller}.blockmap`)],
-  [updateInstaller, resolve('dist', updateInstaller)],
-]);
-const manifests = new Map([
-  ['valid', manifestBytes],
-  ['tampered', manifestBytes],
-]);
-const signatures = new Map();
-if (useManifest) {
-  const metadata = JSON.parse(manifestBytes.toString('utf8'));
-  const older = Buffer.from(
-    JSON.stringify({
-      ...metadata,
-      version: downgrade,
-      installer: { ...metadata.installer, name: installerName(downgrade) },
-    }),
-  );
-  const privateKey = await readFile(join(sandbox, 'keys', 'update-private.pem'));
-  const realSignature = await readFile(join('dist', manifestName + '.sig'));
-  const other = generateKeyPairSync('ed25519');
-  manifests.set('older', older);
-  manifests.set('wrong-key', manifestBytes);
-  manifests.set('missing-signature', manifestBytes);
-  signatures.set('older', sign(null, older, privateKey));
-  signatures.set('valid', realSignature);
-  signatures.set('tampered', realSignature);
-  signatures.set('wrong-key', sign(null, manifestBytes, other.privateKey));
-} else {
-  const metadata = load(manifestBytes.toString('utf8'));
-  const older = {
-    ...metadata,
-    version: downgrade,
-    files: [{ ...metadata.files[0], url: installerName(downgrade) }],
-  };
-  const digest = createHash('sha512');
-  for await (const chunk of createReadStream(wrongFile)) digest.update(chunk);
-  const sha512 = digest.digest('base64');
-  const wrong = {
-    ...metadata,
-    sha512,
-    files: [{ ...metadata.files[0], sha512, size: (await stat(wrongFile)).size }],
-  };
-  manifests.set('older', dump(older));
-  manifests.set('wrong-publisher', dump(wrong));
-}
 const requests = new Set();
 let stage = 'older';
-const server = createServer(async (request, response) => {
-  try {
-    const asset = new URL(request.url, 'http://127.0.0.1').pathname.slice(1);
-    requests.add(`${stage}:${asset}`);
-    if (asset === manifestName) {
-      response.end(manifests.get(stage));
-      return;
-    }
-    if (asset === manifestName + '.sig') {
-      const signature = signatures.get(stage);
-      if (signature) response.end(signature);
-      else response.writeHead(404).end();
-      return;
-    }
-    if (asset === updateInstaller && stage === 'tampered') {
-      response.end('tampered installer');
-      return;
-    }
-    const path =
-      stage === 'wrong-publisher'
-        ? asset === updateInstaller
-          ? wrongFile
-          : undefined
-        : servedVersions.get(asset);
-    if (!path) {
-      response.writeHead(404).end();
-      return;
-    }
-    const { size } = await stat(path);
-    const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? '');
-    const start = range ? Number(range[1]) : 0;
-    const end = range ? Number(range[2]) : size - 1;
-    if (start > end || end >= size) {
-      response.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();
-      return;
-    }
-    response.writeHead(range ? 206 : 200, {
-      'Content-Length': end - start + 1,
-      'Accept-Ranges': 'bytes',
-      ...(range ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
-    });
-    const stream = createReadStream(path, { start, end });
-    response.on('close', () => stream.destroy());
-    stream.on('error', (error) => response.destroy(error));
-    stream.pipe(response);
-  } catch {
-    response.destroy();
+let server;
+if (!publicFeed) {
+  const manifestBytes = await readFile(join('dist', manifestName));
+  const downgrade = '89.0.0-rc.1';
+  const wrongFile = join(sandbox, 'wrong-publisher.exe');
+  const servedVersions = new Map([
+    [
+      `${installerName(baseVersion)}.blockmap`,
+      resolve('dist', `${installerName(baseVersion)}.blockmap`),
+    ],
+    [`${updateInstaller}.blockmap`, resolve('dist', `${updateInstaller}.blockmap`)],
+    [updateInstaller, resolve('dist', updateInstaller)],
+  ]);
+  const manifests = new Map([
+    ['valid', manifestBytes],
+    ['tampered', manifestBytes],
+  ]);
+  const signatures = new Map();
+  if (useManifest) {
+    const metadata = JSON.parse(manifestBytes.toString('utf8'));
+    const older = Buffer.from(
+      JSON.stringify({
+        ...metadata,
+        version: downgrade,
+        installer: { ...metadata.installer, name: installerName(downgrade) },
+      }),
+    );
+    const privateKey = await readFile(join(sandbox, 'keys', 'update-private.pem'));
+    const realSignature = await readFile(join('dist', manifestName + '.sig'));
+    const other = generateKeyPairSync('ed25519');
+    manifests.set('older', older);
+    manifests.set('wrong-key', manifestBytes);
+    manifests.set('missing-signature', manifestBytes);
+    signatures.set('older', sign(null, older, privateKey));
+    signatures.set('valid', realSignature);
+    signatures.set('tampered', realSignature);
+    signatures.set('wrong-key', sign(null, manifestBytes, other.privateKey));
+  } else {
+    const metadata = load(manifestBytes.toString('utf8'));
+    const older = {
+      ...metadata,
+      version: downgrade,
+      files: [{ ...metadata.files[0], url: installerName(downgrade) }],
+    };
+    const digest = createHash('sha512');
+    for await (const chunk of createReadStream(wrongFile)) digest.update(chunk);
+    const sha512 = digest.digest('base64');
+    const wrong = {
+      ...metadata,
+      sha512,
+      files: [{ ...metadata.files[0], sha512, size: (await stat(wrongFile)).size }],
+    };
+    manifests.set('older', dump(older));
+    manifests.set('wrong-publisher', dump(wrong));
   }
-});
-await new Promise((done, reject) => {
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', done);
-});
+  server = createServer(async (request, response) => {
+    try {
+      const asset = new URL(request.url, 'http://127.0.0.1').pathname.slice(1);
+      requests.add(`${stage}:${asset}`);
+      if (asset === manifestName) {
+        response.end(manifests.get(stage));
+        return;
+      }
+      if (asset === manifestName + '.sig') {
+        const signature = signatures.get(stage);
+        if (signature) response.end(signature);
+        else response.writeHead(404).end();
+        return;
+      }
+      if (asset === updateInstaller && stage === 'tampered') {
+        response.end('tampered installer');
+        return;
+      }
+      const path =
+        stage === 'wrong-publisher'
+          ? asset === updateInstaller
+            ? wrongFile
+            : undefined
+          : servedVersions.get(asset);
+      if (!path) {
+        response.writeHead(404).end();
+        return;
+      }
+      const { size } = await stat(path);
+      const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? '');
+      const start = range ? Number(range[1]) : 0;
+      const end = range ? Number(range[2]) : size - 1;
+      if (start > end || end >= size) {
+        response.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();
+        return;
+      }
+      response.writeHead(range ? 206 : 200, {
+        'Content-Length': end - start + 1,
+        'Accept-Ranges': 'bytes',
+        ...(range ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+      });
+      const stream = createReadStream(path, { start, end });
+      response.on('close', () => stream.destroy());
+      stream.on('error', (error) => response.destroy(error));
+      stream.pipe(response);
+    } catch {
+      response.destroy();
+    }
+  });
+  await new Promise((done, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', done);
+  });
+}
 const env = {
   ...process.env,
   STUDYHUB_DEBUG: '1',
   STUDYHUB_USER_DATA_DIR: join(sandbox, 'profile'),
-  STUDYHUB_TEST_UPDATE_FEED: `http://127.0.0.1:${server.address().port}/`,
+  ...(server ? { STUDYHUB_TEST_UPDATE_FEED: `http://127.0.0.1:${server.address().port}/` } : {}),
 };
+if (publicFeed) delete env.STUDYHUB_TEST_UPDATE_FEED;
 const launch = async () => {
   const app = await electron.launch({
     executablePath: program,
@@ -166,7 +171,6 @@ try {
   app = await launch();
   let page = await app.firstWindow({ timeout: 60_000 });
   await page.waitForFunction(() => Boolean(window.studyhub));
-  const originalPid = await app.evaluate(() => process.pid);
   const initial = await page.evaluate(() => window.studyhub.appGetInfo());
   assert.equal(initial.appVersion, baseVersion);
   assert.equal(initial.arch, architecture);
@@ -182,33 +186,55 @@ try {
     }),
   );
   assert.ok(note.id);
+  if (publicFeed) {
+    await page.evaluate(async () => {
+      await window.studyhub.settings.set('autoUpdateEnabled', true);
+      await window.studyhub.settings.set('updateCheckOnStartup', true);
+    });
+    await app.close();
+    app = await launch();
+    page = await app.firstWindow({ timeout: 60_000 });
+    await page.waitForFunction(
+      async () => (await window.studyhub?.updates.getStatus())?.state === 'available',
+      undefined,
+      { timeout: 60_000 },
+    );
+    const discovered = await page.evaluate(() => window.studyhub.updates.getStatus());
+    assert.equal(discovered.version, updateVersion);
+    console.log(
+      `Discovered public GitHub release ${discovered.version} automatically on ${architecture}`,
+    );
+  }
+  const originalPid = await app.evaluate(() => process.pid);
   const check = () => page.evaluate(() => window.studyhub.updates.check());
   const download = () => page.evaluate(() => window.studyhub.updates.download());
-  assert.equal((await check()).state, 'not-available');
-  if (useManifest) {
-    for (const badStage of ['missing-signature', 'wrong-key']) {
-      stage = badStage;
-      const result = await check();
-      assert.equal(result.state, 'error', JSON.stringify(result));
-      assert.ok(!requests.has(`${stage}:${updateInstaller}`));
-      console.log(`Rejected ${stage} metadata on ${architecture}`);
+  if (!publicFeed) {
+    assert.equal((await check()).state, 'not-available');
+    if (useManifest) {
+      for (const badStage of ['missing-signature', 'wrong-key']) {
+        stage = badStage;
+        const result = await check();
+        assert.equal(result.state, 'error', JSON.stringify(result));
+        assert.ok(!requests.has(`${stage}:${updateInstaller}`));
+        console.log(`Rejected ${stage} metadata on ${architecture}`);
+      }
     }
-  }
-  for (const badStage of useManifest ? ['tampered'] : ['tampered', 'wrong-publisher']) {
-    stage = badStage;
-    const candidate = await check();
-    assert.equal(candidate.state, 'available', JSON.stringify(candidate));
-    const rejected = await download();
-    assert.equal(rejected.state, 'error', JSON.stringify(rejected));
-    assert.ok(requests.has(`${stage}:${updateInstaller}`));
-    console.log(`Rejected ${stage} installer on ${architecture}`);
-  }
+    for (const badStage of useManifest ? ['tampered'] : ['tampered', 'wrong-publisher']) {
+      stage = badStage;
+      const candidate = await check();
+      assert.equal(candidate.state, 'available', JSON.stringify(candidate));
+      const rejected = await download();
+      assert.equal(rejected.state, 'error', JSON.stringify(rejected));
+      assert.ok(requests.has(`${stage}:${updateInstaller}`));
+      console.log(`Rejected ${stage} installer on ${architecture}`);
+    }
 
-  stage = 'valid';
-  assert.equal((await check()).version, updateVersion);
+    stage = 'valid';
+    assert.equal((await check()).version, updateVersion);
+  }
   const downloaded = await download();
   assert.equal(downloaded.state, 'downloaded', JSON.stringify(downloaded));
-  assert.ok(requests.has(`valid:${manifestName}`));
+  if (!publicFeed) assert.ok(requests.has(`valid:${manifestName}`));
   try {
     await page.evaluate(() => window.studyhub.updates.install());
   } catch (error) {
@@ -265,10 +291,12 @@ try {
     ),
   );
   console.log(
-    `PASS ${architecture}: downgrade, tampered hash, wrong signer (${signing}), NSIS upgrade, automatic relaunch and study data persistence`,
+    publicFeed
+      ? `PASS ${architecture}: public GitHub release auto-detected, downloaded, installed and relaunched; study data preserved`
+      : `PASS ${architecture}: downgrade, tampered hash, wrong signer (${signing}), NSIS upgrade, automatic relaunch and study data persistence`,
   );
 } finally {
-  server.closeAllConnections();
-  server.close();
+  server?.closeAllConnections();
+  server?.close();
   if (app) await app.close();
 }
